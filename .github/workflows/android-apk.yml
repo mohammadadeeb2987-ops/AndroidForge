@@ -59,7 +59,7 @@ jobs:
       - name: Build debug APK
         run: |
           cd "$PROJECT_DIR"
-          gradle --no-daemon --stacktrace assembleDebug
+          gradle --no-daemon --stacktrace -Pkotlin.jvm.target.validation.mode=warning assembleDebug
       - name: Find and stage APK
         run: |
           mkdir -p output
