@@ -45,6 +45,17 @@ jobs:
           fi
           echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
           echo "Found project: $PROJECT_DIR"
+      - name: Align Java and Kotlin targets
+        run: |
+          BUILD_FILE="$PROJECT_DIR/app/build.gradle.kts"
+          if [ -f "$BUILD_FILE" ]; then
+            sed -i 's/JavaVersion.VERSION_1_8/JavaVersion.VERSION_17/g' "$BUILD_FILE"
+            sed -i 's/JVM_1_8/JVM_17/g' "$BUILD_FILE"
+          else
+            echo "ERROR: app/build.gradle.kts not found"
+            exit 1
+          fi
+          grep -nE 'sourceCompatibility|targetCompatibility|jvmTarget' "$BUILD_FILE" || true
       - name: Build debug APK
         run: |
           cd "$PROJECT_DIR"
