@@ -1,121 +1,61 @@
-name: Build & Publish Android Image
 
-# =============================================================================
-# AndroidForge — Docker image build & publish to GitHub Container Registry.
-#
-# This workflow builds Dockerfile.android and pushes the resulting image to:
-#   ghcr.io/<owner>/androidforge-build-env
-#
-# When it runs:
-#   • On push to main when Dockerfile.android, .dockerignore, or this
-#     workflow file itself changes.
-#   • On manual workflow_dispatch.
-#   • NOT on every APK build (the APK workflow consumes the image as-is).
-#
-# The image is published as:
-#   ghcr.io/<owner>/androidforge-build-env:latest
-#   ghcr.io/<owner>/androidforge-build-env:<short-sha>
-#   ghcr.io/<owner>/androidforge-build-env:YYYYMMDD-<short-sha>
-#
-# First-run setup:
-#   1. Make sure GitHub repo Settings → Actions → General → Workflow
-#      permissions has "Read and write permissions" enabled (or use the
-#      default GITHUB_TOKEN with packages: write — set in this workflow).
-#   2. Trigger this workflow manually from the Actions tab. The first
-#      build takes ~15 min and pushes a ~3 GB image to GHCR.
-#   3. After this completes, the build-android.yml workflow can pull
-#      the image via container: ghcr.io/<owner>/androidforge-build-env:latest
-# =============================================================================
+name: Build TimeCapsuleAlarm APK
 
 on:
+  workflow_dispatch:
   push:
     branches: [main]
-    paths:
-      - "Dockerfile.android"
-      - ".dockerignore"
-      - ".github/workflows/build-android-image.yml"
-  workflow_dispatch:
-    inputs:
-      force_rebuild:
-        description: "Force rebuild even if no files changed"
-        type: boolean
-        default: false
 
 permissions:
   contents: read
-  packages: write
-  # actions: read and id-token: write are needed for attestation but optional.
-  actions: read
-
-concurrency:
-  group: androidforge-image-build
-  cancel-in-progress: false
-
-env:
-  IMAGE_NAME: androidforge-build-env
-  REGISTRY: ghcr.io
 
 jobs:
-  build-and-publish:
-    name: Build & publish to GHCR
+  build:
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 30
+
     steps:
-      - name: Checkout repository
+      - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v3
-
-      - name: Log in to GHCR
-        uses: docker/login-action@v3
+      - name: Set up Java
+        uses: actions/setup-java@v4
         with:
-          registry: ${{ env.REGISTRY }}
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
+          distribution: temurin
+          java-version: '17'
 
-      - name: Compute image name & tags
-        id: meta
-        uses: docker/metadata-action@v5
-        with:
-          images: ${{ env.REGISTRY }}/${{ github.repository_owner }}/${{ env.IMAGE_NAME }}
-          # Lowercase owner (some org names contain caps which break GHCR URLs)
-          # docker/metadata-action auto-lowercases the image reference.
-          tags: |
-            type=raw,value=latest,enable={{is_default_branch}}
-            type=sha,format=short,prefix=sha-,enable=true
-            type=raw,value={{date 'YYYYMMDD'}}-{{sha}}
-            type=raw,value={{date 'YYYYMMDD-HHmmss'}}
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v4
 
-      - name: Build & push image
-        uses: docker/build-push-action@v6
-        with:
-          context: .
-          file: ./Dockerfile.android
-          push: true
-          tags: ${{ steps.meta.outputs.tags }}
-          labels: |
-            org.opencontainers.image.title=AndroidForge build environment
-            org.opencontainers.image.description=Prebuilt Android + Flutter + Gradle + JDK + Android SDK image for AndroidForge's APK workflow.
-            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
-            org.opencontainers.image.revision=${{ github.sha }}
-          # Use GitHub Actions cache backend so subsequent rebuilds are
-          # faster (Docker layer cache is stored inside GH Actions cache).
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
-
-      - name: Summary
+      - name: Install SDK packages
         run: |
-          cat >> "$GITHUB_STEP_SUMMARY" <<EOF
-          ## 🐳 Android build image published
+          yes | sdkmanager --licenses
+          sdkmanager "platform-tools" "platforms;android-35" "build-tools;35.0.0"
 
-          Image: \`${{ env.REGISTRY }}/${{ github.repository_owner }}/${{ env.IMAGE_NAME }}:latest\`
+      - name: Extract project ZIP
+        run: |
+          test -f TimeCapsuleAlarm-fixed.zip
+          mkdir project
+          unzip -q TimeCapsuleAlarm-fixed.zip -d project
+          PROJECT_DIR=$(find "$GITHUB_WORKSPACE/project" -name gradlew -type f -print -quit | xargs dirname)
+          test -n "$PROJECT_DIR"
+          echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
+          chmod +x "$PROJECT_DIR/gradlew"
 
-          Tags pushed:
-          \`\`\`
-          $(echo "${{ steps.meta.outputs.tags }}" | tr ',' '\n')
-          \`\`\`
+      - name: Build APK
+        run: |
+          cd "$PROJECT_DIR"
+          ./gradlew --no-daemon assembleDebug
 
-          The \`build-android.yml\` workflow will pull this image automatically
-          on its next run via its \`container:\` field.
-          EOF
+      - name: Collect APK
+        run: |
+          mkdir -p output
+          APK=$(find "$PROJECT_DIR" -path '*/build/outputs/apk/debug/*.apk' -type f -print -quit)
+          test -n "$APK"
+          cp "$APK" output/TimeCapsuleAlarm-debug.apk
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: TimeCapsuleAlarm-debug-apk
+          path: output/TimeCapsuleAlarm-debug.apk
